@@ -1,0 +1,83 @@
+function doPost(e) {
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("DataPresensi");
+    var data = JSON.parse(e.postData.contents);
+    var tanggal = String(data.tanggal || "").trim();
+    var waktuSubmit = new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" });
+    var daftarHadir = data.presensi || [];
+
+    var rows = sheet.getDataRange().getValues();
+    for (var i = rows.length - 1; i >= 1; i--) {
+      var cellDate = rows[i][0];
+      var formattedCellDate = cellDate instanceof Date
+        ? Utilities.formatDate(cellDate, "Asia/Jakarta", "yyyy-MM-dd")
+        : String(cellDate).trim();
+
+      if (formattedCellDate === tanggal) {
+        sheet.deleteRow(i + 1);
+      }
+    }
+
+    var newRows = daftarHadir.map(function(item) {
+      return [tanggal, item.nama, item.status, waktuSubmit];
+    });
+
+    if (newRows.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 4).setValues(newRows);
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: "sukses", pesan: "Data tersimpan ke Google Sheets" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: "error", pesan: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function doGet(e) {
+  try {
+    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("DataPresensi");
+    var bulan = (e && e.parameter && e.parameter.bulan) ? String(e.parameter.bulan).trim() : "";
+    var values = sheet.getDataRange().getValues();
+    var records = [];
+    var tanggalSet = {};
+
+    for (var i = 1; i < values.length; i++) {
+      var rawDate = values[i][0];
+      var nama = String(values[i][1] || "").trim();
+      var status = String(values[i][2] || "").trim();
+      var waktu = String(values[i][3] || "").trim();
+
+      if (!rawDate || !nama) continue;
+
+      var tanggal = rawDate instanceof Date
+        ? Utilities.formatDate(rawDate, "Asia/Jakarta", "yyyy-MM-dd")
+        : String(rawDate).trim().slice(0, 10);
+
+      if (bulan && !tanggal.startsWith(bulan)) continue;
+
+      tanggalSet[tanggal] = true;
+      records.push({
+        tanggal: tanggal,
+        nama: nama,
+        status: status,
+        waktuSubmit: waktu
+      });
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        status: "sukses",
+        bulan: bulan,
+        tanggalList: Object.keys(tanggalSet).sort(),
+        records: records
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ status: "error", pesan: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
