@@ -1,83 +1,582 @@
-function doPost(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("DataPresensi");
-    var data = JSON.parse(e.postData.contents);
-    var tanggal = String(data.tanggal || "").trim();
-    var waktuSubmit = new Date().toLocaleString("id-ID", { timeZone: "Asia/Jakarta" });
-    var daftarHadir = data.presensi || [];
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Presensi TPA Masjid Al Munir Ngabean</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background-color: #f0fdf4;
+    }
+    .check-box {
+      transition: all 0.15s ease-in-out;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: white !important; }
+      .print-shadow-none { box-shadow: none !important; border: 1px solid #d1d5db !important; }
+    }
+  </style>
+</head>
+<body class="text-slate-800 min-h-screen pb-28">
 
-    var rows = sheet.getDataRange().getValues();
-    for (var i = rows.length - 1; i >= 1; i--) {
-      var cellDate = rows[i][0];
-      var formattedCellDate = cellDate instanceof Date
-        ? Utilities.formatDate(cellDate, "Asia/Jakarta", "yyyy-MM-dd")
-        : String(cellDate).trim();
+  <!-- Header -->
+  <header class="bg-emerald-700 text-white shadow-md no-print sticky top-0 z-30">
+    <div class="max-w-3xl mx-auto px-4 py-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold leading-tight">TPA Masjid Al Munir Ngabean</h1>
+          <p class="text-emerald-100 text-xs sm:text-sm">Presensi Santri • Sinkron Google Sheets</p>
+        </div>
+        <div id="badgeStatus" class="text-xs font-semibold px-3 py-1 rounded-full bg-amber-400 text-amber-950 whitespace-nowrap">
+          Belum Dikirim
+        </div>
+      </div>
 
-      if (formattedCellDate === tanggal) {
-        sheet.deleteRow(i + 1);
-      }
+      <!-- Tabs -->
+      <div class="flex gap-2 mt-4">
+        <button id="tabBtnHarian" onclick="switchTab('harian')" class="flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-white text-emerald-800 shadow-sm transition">
+          Presensi Harian
+        </button>
+        <button id="tabBtnRekap" onclick="switchTab('rekap')" class="flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-emerald-800/60 text-emerald-50 hover:bg-emerald-800 transition">
+          Rekap Bulanan
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-3xl mx-auto px-4 pt-4">
+
+    <!-- TAB 1: PRESENSI HARIAN -->
+    <section id="tabHarian">
+      <div class="bg-white rounded-2xl shadow-sm border border-emerald-100 p-4 mb-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p class="text-xs font-medium text-emerald-700 uppercase tracking-wide">Tanggal Presensi</p>
+            <p id="labelTanggalID" class="text-base sm:text-lg font-bold text-slate-800">-</p>
+            <p id="labelWaktuSubmit" class="text-xs text-slate-500 mt-0.5 hidden"></p>
+          </div>
+          <input type="date" id="inputTanggal" class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-slate-50" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-4">
+          <input type="text" id="searchSantri" placeholder="Cari nama santri..." class="border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <div class="flex gap-2">
+            <button onclick="tandaiSemua(true)" class="flex-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-semibold py-2 px-2 rounded-xl transition">
+              Hadir Semua
+            </button>
+            <button onclick="tandaiSemua(false)" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold py-2 px-2 rounded-xl transition">
+              Reset
+            </button>
+            <button onclick="bukaModalTambah()" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold py-2 px-3 rounded-xl transition">
+              + Santri
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="daftarSantriContainer" class="space-y-2"></div>
+    </section>
+
+    <!-- TAB 2: REKAP BULANAN -->
+    <section id="tabRekap" class="hidden">
+      <div class="bg-white rounded-2xl shadow-sm border border-emerald-100 p-4 mb-4 no-print">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Rekap Persentase Kehadiran</h2>
+            <p id="rekapSumberLabel" class="text-xs text-slate-500">Menunggu sinkronisasi Google Sheets...</p>
+          </div>
+          <div class="flex gap-2 items-center">
+            <input type="month" id="inputBulanRekap" class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <button onclick="renderRekap(true)" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold py-2 px-3 rounded-xl transition">
+              Refresh
+            </button>
+          </div>
+        </div>
+        <div class="flex gap-2 mt-3">
+          <button onclick="exportCSV()" class="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold py-2 px-4 rounded-xl transition">
+            Unduh CSV
+          </button>
+          <button onclick="window.print()" class="flex-1 sm:flex-none bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold py-2 px-4 rounded-xl transition">
+            Cetak / Print
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow-sm border border-emerald-100 overflow-hidden print-shadow-none">
+        <div class="p-4 border-b border-slate-100 hidden print:block">
+          <h2 class="text-lg font-bold">Rekap Presensi TPA Masjid Al Munir Ngabean</h2>
+          <p id="printBulanLabel" class="text-sm text-slate-600"></p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-emerald-50 text-emerald-900 text-xs uppercase">
+              <tr>
+                <th class="px-3 py-3 text-center w-10">No</th>
+                <th class="px-3 py-3">Nama Santri</th>
+                <th class="px-3 py-3 text-center">Hadir</th>
+                <th class="px-3 py-3 text-center">Tidak</th>
+                <th class="px-3 py-3 text-center">Pertemuan</th>
+                <th class="px-3 py-3 text-center">Persentase</th>
+              </tr>
+            </thead>
+            <tbody id="tabelRekapBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Sticky Bottom Bar -->
+  <div id="bottomBar" class="fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 shadow-lg z-30 no-print">
+    <div class="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <div class="text-xs sm:text-sm">
+        <div class="font-bold text-emerald-700">Hadir: <span id="countHadir">0</span></div>
+        <div class="text-slate-500">Tidak Hadir: <span id="countTidak">0</span></div>
+      </div>
+      <button id="btnSubmit" onclick="submitPresensi()" class="flex-1 max-w-xs bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold py-3 px-4 rounded-xl shadow-md transition flex items-center justify-center gap-2 text-sm">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+        </svg>
+        <span id="btnSubmitText">Kirim / Submit Presensi</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal Tambah Santri -->
+  <div id="modalTambah" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl">
+      <h3 class="text-base font-bold text-slate-800 mb-3">Tambah Santri Baru</h3>
+      <input type="text" id="inputNamaBaru" placeholder="Masukkan nama santri..." class="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 mb-4" />
+      <div class="flex gap-2 justify-end">
+        <button onclick="tutupModalTambah()" class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl">Batal</button>
+        <button onclick="simpanSantriBaru()" class="px-4 py-2 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Konfirmasi Sukses -->
+  <div id="modalSukses" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl text-center">
+      <div class="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+        </svg>
+      </div>
+      <h3 class="text-lg font-bold text-slate-800">Presensi Terkirim!</h3>
+      <p id="suksesDetail" class="text-sm text-slate-600 mt-2"></p>
+      <p class="text-xs text-emerald-700 bg-emerald-50 rounded-lg p-2 mt-3 font-medium">
+        Data telah dikirim ke Google Sheets (jwan.jadi@gmail.com) dan disimpan di perangkat.
+      </p>
+      <button onclick="tutupModalSukses()" class="mt-5 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-sm">
+        Selesai
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw8u6RQTOPmPM0XyLeK3I_lMw5B3NDx9i9oSBg4e3qkml-iggQlTLTt32jogIFExkc7XA/exec";
+
+    const DEFAULT_SANTRI = [
+      "Abimanyu", "Aisah", "Alby", "Alfarizi", "Andiaska", "Arrafi Azka",
+      "Arsenio", "Azril", "Bintang", "Bulan", "Bunga", "Dewi",
+      "Faaz", "Fani", "Fatih", "Fazila", "Hayu", "Ibrahim",
+      "Ilmira", "Jihan", "Karel", "Kenan", "Kenzo", "Najwa",
+      "Nauzan", "Nino", "Nizam", "Nuha", "Numa", "Rafardhan",
+      "Raiz", "Rayyan", "Salsa", "Shanum", "Syakila", "Wahyu"
+    ];
+
+    const STORAGE_KEY_SANTRI = "tpa_al_munir_santri_v1";
+    const STORAGE_KEY_PRESENSI = "tpa_al_munir_presensi_v1";
+
+    let daftarSantri = [];
+    let dataPresensi = {};
+    let draftMap = {};
+    let isDirty = false;
+    let rekapCache = { bulan: "", totalPertemuan: 0, rows: [] };
+
+    function getTodayISO() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
     }
 
-    var newRows = daftarHadir.map(function(item) {
-      return [tanggal, item.nama, item.status, waktuSubmit];
-    });
-
-    if (newRows.length > 0) {
-      sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 4).setValues(newRows);
-    }
-
-    return ContentService
-      .createTextOutput(JSON.stringify({ status: "sukses", pesan: "Data tersimpan ke Google Sheets" }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService
-      .createTextOutput(JSON.stringify({ status: "error", pesan: err.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
-
-function doGet(e) {
-  try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("DataPresensi");
-    var bulan = (e && e.parameter && e.parameter.bulan) ? String(e.parameter.bulan).trim() : "";
-    var values = sheet.getDataRange().getValues();
-    var records = [];
-    var tanggalSet = {};
-
-    for (var i = 1; i < values.length; i++) {
-      var rawDate = values[i][0];
-      var nama = String(values[i][1] || "").trim();
-      var status = String(values[i][2] || "").trim();
-      var waktu = String(values[i][3] || "").trim();
-
-      if (!rawDate || !nama) continue;
-
-      var tanggal = rawDate instanceof Date
-        ? Utilities.formatDate(rawDate, "Asia/Jakarta", "yyyy-MM-dd")
-        : String(rawDate).trim().slice(0, 10);
-
-      if (bulan && !tanggal.startsWith(bulan)) continue;
-
-      tanggalSet[tanggal] = true;
-      records.push({
-        tanggal: tanggal,
-        nama: nama,
-        status: status,
-        waktuSubmit: waktu
+    function formatDateID(isoStr) {
+      if (!isoStr) return "-";
+      const [y, m, d] = isoStr.split("-").map(Number);
+      const dt = new Date(y, m - 1, d);
+      return dt.toLocaleDateString("id-ID", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
       });
     }
 
-    return ContentService
-      .createTextOutput(JSON.stringify({
-        status: "sukses",
-        bulan: bulan,
-        tanggalList: Object.keys(tanggalSet).sort(),
-        records: records
-      }))
-      .setMimeType(ContentService.MimeType.JSON);
-  } catch (err) {
-    return ContentService
-      .createTextOutput(JSON.stringify({ status: "error", pesan: err.toString() }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
-}
+    function loadStorage() {
+      try {
+        const s = localStorage.getItem(STORAGE_KEY_SANTRI);
+        daftarSantri = s ? JSON.parse(s) : [...DEFAULT_SANTRI];
+      } catch (e) {
+        daftarSantri = [...DEFAULT_SANTRI];
+      }
+      daftarSantri.sort((a, b) => a.localeCompare(b, "id"));
+
+      try {
+        const p = localStorage.getItem(STORAGE_KEY_PRESENSI);
+        dataPresensi = p ? JSON.parse(p) : {};
+      } catch (e) {
+        dataPresensi = {};
+      }
+    }
+
+    function saveSantriStorage() {
+      localStorage.setItem(STORAGE_KEY_SANTRI, JSON.stringify(daftarSantri));
+    }
+
+    function savePresensiStorage() {
+      localStorage.setItem(STORAGE_KEY_PRESENSI, JSON.stringify(dataPresensi));
+    }
+
+    function loadTanggal(isoDate) {
+      document.getElementById("labelTanggalID").textContent = formatDateID(isoDate);
+      const saved = dataPresensi[isoDate];
+      draftMap = {};
+
+      daftarSantri.forEach(nama => {
+        draftMap[nama] = saved && saved.map && saved.map[nama] === true ? true : false;
+      });
+
+      isDirty = false;
+      updateBadgeStatus(saved);
+      renderDaftarSantri();
+    }
+
+    function updateBadgeStatus(savedRecord) {
+      const badge = document.getElementById("badgeStatus");
+      const waktuLabel = document.getElementById("labelWaktuSubmit");
+
+      if (isDirty) {
+        badge.textContent = "Ada Perubahan";
+        badge.className = "text-xs font-semibold px-3 py-1 rounded-full bg-orange-400 text-orange-950 whitespace-nowrap";
+      } else if (savedRecord && savedRecord.submittedAt) {
+        badge.textContent = "Terkirim";
+        badge.className = "text-xs font-semibold px-3 py-1 rounded-full bg-emerald-300 text-emerald-950 whitespace-nowrap";
+        waktuLabel.textContent = "Terakhir dikirim: " + savedRecord.submittedAt;
+        waktuLabel.classList.remove("hidden");
+      } else {
+        badge.textContent = "Belum Dikirim";
+        badge.className = "text-xs font-semibold px-3 py-1 rounded-full bg-amber-400 text-amber-950 whitespace-nowrap";
+        waktuLabel.classList.add("hidden");
+      }
+    }
+
+    function toggleHadir(nama) {
+      draftMap[nama] = !draftMap[nama];
+      isDirty = true;
+      const isoDate = document.getElementById("inputTanggal").value;
+      updateBadgeStatus(dataPresensi[isoDate]);
+      renderDaftarSantri();
+    }
+
+    function tandaiSemua(status) {
+      daftarSantri.forEach(nama => { draftMap[nama] = status; });
+      isDirty = true;
+      const isoDate = document.getElementById("inputTanggal").value;
+      updateBadgeStatus(dataPresensi[isoDate]);
+      renderDaftarSantri();
+    }
+
+    function renderDaftarSantri() {
+      const container = document.getElementById("daftarSantriContainer");
+      const query = (document.getElementById("searchSantri").value || "").toLowerCase().trim();
+      let html = "";
+
+      let totalHadir = 0;
+      daftarSantri.forEach(nama => {
+        if (draftMap[nama]) totalHadir++;
+      });
+      document.getElementById("countHadir").textContent = totalHadir;
+      document.getElementById("countTidak").textContent = daftarSantri.length - totalHadir;
+
+      daftarSantri.forEach((nama, idx) => {
+        if (query && !nama.toLowerCase().includes(query)) return;
+        const hadir = !!draftMap[nama];
+        const safeNama = nama.replace(/'/g, "\\'");
+
+        html += `
+          <div onclick="toggleHadir('${safeNama}')" class="flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer select-none transition ${hadir ? 'bg-emerald-50 border-emerald-400 shadow-sm' : 'bg-white border-slate-200 hover:border-emerald-200'}">
+            <div class="flex items-center gap-3">
+              <div class="check-box w-7 h-7 rounded-lg flex items-center justify-center border-2 ${hadir ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-slate-300 text-transparent'}">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7" />
+                </svg>
+              </div>
+              <div>
+                <div class="font-semibold text-sm sm:text-base ${hadir ? 'text-emerald-900' : 'text-slate-800'}">${idx + 1}. ${nama}</div>
+                <div class="text-xs ${hadir ? 'text-emerald-700 font-medium' : 'text-slate-400'}">${hadir ? 'Hadir' : 'Tidak Hadir'}</div>
+              </div>
+            </div>
+            <button onclick="event.stopPropagation(); hapusSantri('${safeNama}')" title="Hapus santri" class="p-2 text-slate-300 hover:text-red-500 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          </div>
+        `;
+      });
+
+      if (!html) {
+        html = `<div class="text-center py-8 text-sm text-slate-400 bg-white rounded-2xl border border-slate-200">Nama santri tidak ditemukan.</div>`;
+      }
+      container.innerHTML = html;
+    }
+
+    async function submitPresensi() {
+      const isoDate = document.getElementById("inputTanggal").value;
+      const btn = document.getElementById("btnSubmit");
+      const btnText = document.getElementById("btnSubmitText");
+
+      const presensiArray = daftarSantri.map(nama => ({
+        nama: nama,
+        status: draftMap[nama] ? "Hadir" : "Tidak Hadir"
+      }));
+
+      const payload = {
+        tanggal: isoDate,
+        presensi: presensiArray
+      };
+
+      btn.disabled = true;
+      btnText.textContent = "Mengirim ke Google Sheets...";
+
+      try {
+        await fetch(SCRIPT_URL, {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+
+        const waktuNow = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+        dataPresensi[isoDate] = {
+          map: { ...draftMap },
+          submittedAt: waktuNow
+        };
+        savePresensiStorage();
+        rekapCache.bulan = "";
+        isDirty = false;
+        updateBadgeStatus(dataPresensi[isoDate]);
+
+        const jmlHadir = presensiArray.filter(x => x.status === "Hadir").length;
+        const jmlTidak = presensiArray.length - jmlHadir;
+        document.getElementById("suksesDetail").innerHTML =
+          `<strong>${formatDateID(isoDate)}</strong><br/>Hadir: <b>${jmlHadir}</b> • Tidak Hadir: <b>${jmlTidak}</b><br/>Jam kirim: ${waktuNow}`;
+        document.getElementById("modalSukses").classList.remove("hidden");
+        document.getElementById("modalSukses").classList.add("flex");
+      } catch (err) {
+        alert("Gagal mengirim data. Pastikan koneksi internet aktif lalu coba lagi.");
+      } finally {
+        btn.disabled = false;
+        btnText.textContent = "Kirim / Submit Presensi";
+      }
+    }
+
+    function tutupModalSukses() {
+      document.getElementById("modalSukses").classList.add("hidden");
+      document.getElementById("modalSukses").classList.remove("flex");
+    }
+
+    function bukaModalTambah() {
+      document.getElementById("inputNamaBaru").value = "";
+      document.getElementById("modalTambah").classList.remove("hidden");
+      document.getElementById("modalTambah").classList.add("flex");
+      document.getElementById("inputNamaBaru").focus();
+    }
+
+    function tutupModalTambah() {
+      document.getElementById("modalTambah").classList.add("hidden");
+      document.getElementById("modalTambah").classList.remove("flex");
+    }
+
+    function simpanSantriBaru() {
+      const nama = document.getElementById("inputNamaBaru").value.trim();
+      if (!nama) return;
+      if (daftarSantri.some(s => s.toLowerCase() === nama.toLowerCase())) {
+        alert("Nama santri sudah ada dalam daftar.");
+        return;
+      }
+      daftarSantri.push(nama);
+      daftarSantri.sort((a, b) => a.localeCompare(b, "id"));
+      draftMap[nama] = false;
+      saveSantriStorage();
+      tutupModalTambah();
+      renderDaftarSantri();
+    }
+
+    function hapusSantri(nama) {
+      if (!confirm(`Hapus "${nama}" dari daftar santri?`)) return;
+      daftarSantri = daftarSantri.filter(s => s !== nama);
+      delete draftMap[nama];
+      saveSantriStorage();
+      renderDaftarSantri();
+    }
+
+    function switchTab(tab) {
+      const isHarian = tab === "harian";
+      document.getElementById("tabHarian").classList.toggle("hidden", !isHarian);
+      document.getElementById("bottomBar").classList.toggle("hidden", !isHarian);
+      document.getElementById("tabRekap").classList.toggle("hidden", isHarian);
+
+      const btnH = document.getElementById("tabBtnHarian");
+      const btnR = document.getElementById("tabBtnRekap");
+      if (isHarian) {
+        btnH.className = "flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-white text-emerald-800 shadow-sm transition";
+        btnR.className = "flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-emerald-800/60 text-emerald-50 hover:bg-emerald-800 transition";
+      } else {
+        btnR.className = "flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-white text-emerald-800 shadow-sm transition";
+        btnH.className = "flex-1 py-2 px-3 rounded-lg text-sm font-semibold bg-emerald-800/60 text-emerald-50 hover:bg-emerald-800 transition";
+        renderRekap(true);
+      }
+    }
+
+    async function fetchRekapServer(monthVal) {
+      const url = `${SCRIPT_URL}?action=rekap&bulan=${encodeURIComponent(monthVal)}&_=${Date.now()}`;
+      const res = await fetch(url, { method: "GET" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const json = await res.json();
+      if (json.status !== "sukses") throw new Error(json.pesan || "Gagal memuat rekap");
+      return json;
+    }
+
+    function buildRekapFromRecords(records, tanggalList) {
+      const tanggalSet = new Set(tanggalList || []);
+      records.forEach(r => { if (r.tanggal) tanggalSet.add(r.tanggal); });
+      const totalPertemuan = tanggalSet.size;
+
+      const namaSet = new Set(daftarSantri);
+      records.forEach(r => { if (r.nama) namaSet.add(r.nama); });
+      const semuaNama = Array.from(namaSet).sort((a, b) => a.localeCompare(b, "id"));
+
+      const hadirMap = {};
+      records.forEach(r => {
+        if (String(r.status).toLowerCase() === "hadir") {
+          hadirMap[`${r.tanggal}__${r.nama}`] = true;
+        }
+      });
+
+      const rows = semuaNama.map((nama, idx) => {
+        let hadir = 0;
+        tanggalSet.forEach(tgl => {
+          if (hadirMap[`${tgl}__${nama}`]) hadir++;
+        });
+        const tidak = Math.max(0, totalPertemuan - hadir);
+        const pct = totalPertemuan > 0 ? Math.round((hadir / totalPertemuan) * 100) : 0;
+        return { no: idx + 1, nama, hadir, tidak, totalPertemuan, pct };
+      });
+
+      return { totalPertemuan, rows };
+    }
+
+    async function renderRekap(forceServer = true) {
+      const monthVal = document.getElementById("inputBulanRekap").value;
+      const tbody = document.getElementById("tabelRekapBody");
+      const sumberLabel = document.getElementById("rekapSumberLabel");
+      document.getElementById("printBulanLabel").textContent = "Bulan: " + monthVal;
+
+      tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-500">Memuat rekap dari Google Sheets...</td></tr>`;
+
+      try {
+        if (!forceServer && rekapCache.bulan === monthVal) {
+          drawRekapTable(rekapCache);
+          return;
+        }
+
+        const serverData = await fetchRekapServer(monthVal);
+        const built = buildRekapFromRecords(serverData.records || [], serverData.tanggalList || []);
+        rekapCache = { bulan: monthVal, ...built };
+
+        sumberLabel.textContent = `Sumber: Google Sheets (jwan.jadi@gmail.com) • ${built.totalPertemuan} pertemuan`;
+        drawRekapTable(rekapCache);
+      } catch (err) {
+        const datesInMonth = Object.keys(dataPresensi).filter(d => d.startsWith(monthVal));
+        const records = [];
+        datesInMonth.forEach(d => {
+          const map = (dataPresensi[d] && dataPresensi[d].map) || {};
+          daftarSantri.forEach(nama => {
+            records.push({ tanggal: d, nama, status: map[nama] ? "Hadir" : "Tidak Hadir" });
+          });
+        });
+        const built = buildRekapFromRecords(records, datesInMonth);
+        rekapCache = { bulan: monthVal, ...built };
+        sumberLabel.textContent = "Sumber: Cache lokal perangkat (pastikan Web App di-deploy 'Anyone' & versi baru)";
+        drawRekapTable(rekapCache);
+      }
+    }
+
+    function drawRekapTable(data) {
+      const tbody = document.getElementById("tabelRekapBody");
+      if (!data.totalPertemuan || data.rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="text-center py-8 text-slate-400">Belum ada presensi pada bulan ini.</td></tr>`;
+        return;
+      }
+
+      let html = "";
+      data.rows.forEach(r => {
+        let badgeColor = "bg-red-100 text-red-700";
+        if (r.pct >= 80) badgeColor = "bg-emerald-100 text-emerald-800";
+        else if (r.pct >= 60) badgeColor = "bg-amber-100 text-amber-800";
+
+        html += `
+          <tr class="hover:bg-slate-50">
+            <td class="px-3 py-2.5 text-center text-slate-500">${r.no}</td>
+            <td class="px-3 py-2.5 font-medium text-slate-800">${r.nama}</td>
+            <td class="px-3 py-2.5 text-center font-semibold text-emerald-700">${r.hadir}</td>
+            <td class="px-3 py-2.5 text-center text-slate-500">${r.tidak}</td>
+            <td class="px-3 py-2.5 text-center text-slate-500">${r.totalPertemuan}</td>
+            <td class="px-3 py-2.5 text-center">
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${badgeColor}">${r.pct}%</span>
+            </td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
+    }
+
+    function exportCSV() {
+      const monthVal = document.getElementById("inputBulanRekap").value;
+      if (rekapCache.bulan !== monthVal || !rekapCache.totalPertemuan) {
+        alert("Belum ada data rekap di bulan ini untuk diunduh.");
+        return;
+      }
+      let csv = "No,Nama Santri,Hadir,Tidak Hadir,Total Pertemuan,Persentase\n";
+      rekapCache.rows.forEach(r => {
+        csv += `${r.no},"${r.nama}",${r.hadir},${r.tidak},${r.totalPertemuan},${r.pct}%\n`;
+      });
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Rekap_Presensi_TPA_Al_Munir_${monthVal}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    // Init
+    loadStorage();
+    const todayISO = getTodayISO();
+    document.getElementById("inputTanggal").value = todayISO;
+    document.getElementById("inputBulanRekap").value = todayISO.slice(0, 7);
+    loadTanggal(todayISO);
+
+    document.getElementById("inputTanggal").addEventListener("change", (e) => loadTanggal(e.target.value));
+    document.getElementById("searchSantri").addEventListener("input", renderDaftarSantri);
+    document.getElementById("inputBulanRekap").addEventListener("change", () => renderRekap(true));
+  </script>
+</body>
+</html>
